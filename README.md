@@ -12,9 +12,13 @@ You see, with Tailscale, I was able to achieve what I wanted but the security is
 
 Also, the configuration between these two are completely different.
 
+>[!NOTE]
+>If I would've setup my domains properly, forwarding ports correctly or even setting up Cloudflare the right way, Tailscale wouldn't be needed in my Proxmox server. However, I'm really happy to have discovered this VPN because it was so easy to install. But the most interesting fact is it's a Canadian company based in Toronto!
+
 ## Table of contents
 - Installation
   - Computer
+  - LXC container
   - Phones/Tablet
   - Server
 - Configuration
@@ -44,9 +48,17 @@ For MacOS, go to the appstore and download the [Tailscale](https://apps.apple.co
 
 Other OS, here's the official documentation page of [Tailscale](https://tailscale.com/kb/1347/installation)
 
+### LXC container
+
+If you wish to install Tailscale in your containers within Proxmox, you can follow the link to [Proxmox VE Helper-Script](https://community-scripts.github.io/ProxmoxVE/scripts?id=add-tailscale-lxc) and follow the steps on the page.
+
+>[!TIP]
+>This script may not work for some containers. If you do get a message, go to my next step **Server** or find out by yourself :)
+
+
 ### Phones/Tablets
 
-For iOS devices, go to the appstore and download the [Tailscale](https://apps.apple.com/us/app/tailscale/id1470499037?ls=1) iOS app. Install it and connect to your Tailnet with the same proccess. For Android devices, go to the Google Play Store and download the [Tailscale](https://play.google.com/store/apps/details?id=com.tailscale.ipn) Android app. Same proccess with the connection.
+For iOS devices, go to the appstore and download the [Tailscale iOS app](https://apps.apple.com/us/app/tailscale/id1470499037?ls=1). Install it and connect to your Tailnet with the same proccess. For Android devices, go to the Google Play Store and download the [Tailscale Android app](https://play.google.com/store/apps/details?id=com.tailscale.ipn). Same proccess with the connection.
 
 ### Server
 
@@ -81,7 +93,7 @@ Since I am using Adguard Home for resolving my DNS queries, I have to make sure 
 
 ## Conclusion
 
-That's it for the installation and configuration process of my Tailscale VPN. When I first configured it, I won't lie it took me a long time to understand all the sections and how to manage my devices. Lot of reading of documentation, reddit threads and watching youtube videos.
+That's it for the installation and configuration process of my Tailscale VPN. When I first configured it, I won't lie it took me a long time to understand all the sections and how to manage my devices. Reading documentations on the official page, some reddit threads and watching youtube videos.
 
 Here's how my Tailscale look
 
@@ -90,6 +102,9 @@ Here's how my Tailscale look
 ### Headscale
 
 I just found out that you could actually self-host your own Tailscale network. More control and all your data passes in your own server instead of Tailscale's server. I didn't install it yet, but I'm planning to add it on my server. Stay tuned for an update!
+
+>[!NOTE]
+>Am I going to use Headscale over Tailscale? I don't know, but the fact that you can self-host your own VPN is something I really look forward to.
 
 <div align="center">
 <img src="https://repository-images.githubusercontent.com/273871859/f1e0953c-56b1-48a2-8f36-80b784329303" width= 500"/>
