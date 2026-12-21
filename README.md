@@ -12,6 +12,7 @@ In my setup, Tailscale gives my own devices private connectivity to CT 101, Funn
 - [Tailscale, tailnets, and VPNs](#tailscale-tailnets-and-vpns)
 - [My homelab](#my-homelab)
 - [How the pieces fit together](#how-the-pieces-fit-together)
+- [Remote access to media services](#remote-access-to-media-services)
 - [Create a tailnet and add devices](#create-a-tailnet-and-add-devices)
 - [Install Tailscale in a Proxmox LXC](#install-tailscale-in-a-proxmox-lxc)
 - [Use the LXC as an exit node](#use-the-lxc-as-an-exit-node)
@@ -72,11 +73,12 @@ The diagram shows the roles and the public Funnel request path; it does not mean
 ```mermaid
 flowchart LR
     subgraph Away[My personal devices, away from home]
-        Laptop[Computer with Tailscale]
-        Phone[Phone or tablet with Tailscale]
+        IPad[iPad Air 5th generation<br/>Tailscale client]
+        IPhone[iPhone<br/>Tailscale client]
     end
 
     Visitor[Public visitor<br/>does not need to join my tailnet]
+    LANDevice[Device on my home LAN]
 
     subgraph Tailnet[My Tailscale tailnet]
         Mesh[Encrypted device connectivity<br/>direct when possible, DERP relay if needed]
@@ -86,7 +88,7 @@ flowchart LR
         subgraph DockerLXC[Debian 13 Docker LXC, CT 101]
             Node[Tailscale node<br/>advertises IPv4 and IPv6 exit routes]
             Funnel[Tailscale Funnel<br/>public HTTPS :443]
-            Apps[Docker services<br/>reachable when their ports and network allow]
+            Apps[Jellyfin :8096<br/>Navidrome :4533<br/>Mealie :9925]
         end
         DNS[AdGuard Home, CT 100<br/>DNS resolver]
         LinkStack[Debian 13 LinkStack LXC, CT 102<br/>Apache2 :80]
@@ -94,17 +96,34 @@ flowchart LR
 
     Internet[Public internet]
 
-    Laptop --> Mesh
-    Phone --> Mesh
+    IPad --> Mesh
+    IPhone --> Mesh
     Mesh --> Node
     Node --> Apps
+    LANDevice -->|Local LAN route to host port| Apps
     Visitor -->|HTTPS to public hostname| Funnel
-    Funnel -->|HTTP to 192.168.0.11:80| LinkStack
+    Funnel -->|HTTP to LinkStack on port 80| LinkStack
     Mesh -. DNS requests, when the resolver path is reachable .-> DNS
     Node -->|Only when a client selects this exit node| Internet
 ```
 
 A client can still connect to ordinary tailnet devices without selecting an exit node. Selecting the home exit node changes that client's default internet route; it is not required for every private connection. Reaching CT 100 or CT 102 as a device is a separate matter: that requires the right network path, such as Tailscale installed on the device or an explicitly configured route. The diagram does not imply that I advertise a LAN subnet.
+
+## Remote access to media services
+
+I use an **iPad Air (5th generation)** and an **iPhone** as Tailscale client devices to reach media services running in Docker on the Debian 13 LXC, **CT 101**. When I am away from home, Tailscale must be connected on the client and the tailnet's access policy must allow the connection. These are private Tailscale URLs, not public internet endpoints:
+
+| Service | Remote URL while Tailscale is connected |
+| --- | --- |
+| Jellyfin | [http://100.115.208.74:8096](http://100.115.208.74:8096) |
+| Navidrome | [http://100.115.208.74:4533](http://100.115.208.74:4533) |
+| Mealie | [http://100.115.208.74:9925](http://100.115.208.74:9925) |
+
+All three URLs use the **same Tailscale IP for CT 101**; the port selects the service's Docker-published host port. The individual Docker containers do not each have their own Tailscale IP. CT 101 is the Debian Docker LXC running on Proxmox VE; it is not the Proxmox host.
+
+These connections use Tailscale access to CT 101; the Apple devices do not need to select CT 101 as an exit node to open these service URLs.
+
+At home, a device can instead use the Docker LXC's LAN address and the same service port, for example `http://<DOCKER_LXC_LAN_IP>:8096` for Jellyfin. Replace the placeholder with the LAN address known on the private network; it is intentionally not published here. This local connection follows the home LAN route and is not router port forwarding. Away from that LAN, use the Tailscale URLs above with Tailscale connected.
 
 ## Create a tailnet and add devices
 
@@ -204,7 +223,7 @@ For the official feature guide, see [Tailscale exit nodes](https://tailscale.com
 
 **Tailscale Funnel** publishes a configured service to the public internet through a public HTTPS endpoint. This is different from **Tailscale Serve**, which makes a service available privately to devices in the tailnet. Tailnet-only access requires an authorized tailnet connection; Funnel visitors can reach the published endpoint without joining my tailnet.
 
-In my setup, Funnel runs in the Debian 13 Docker LXC, **CT 101** (`192.168.0.192`, Tailscale IP `100.115.208.74`, MagicDNS name `docker.tailecf1e4.ts.net`). It accepts public HTTPS requests on port 443 at [https://docker.tailecf1e4.ts.net/](https://docker.tailecf1e4.ts.net/) and forwards them over the home network to **CT 102** at `http://192.168.0.11:80`. CT 102 is a separate Debian 13 LXC running LinkStack with Apache2; the app is under `/var/www/html/linkstack`, and my profile route is `/@eddycak37`.
+In my setup, Funnel runs in the Debian 13 Docker LXC, **CT 101** (Tailscale IP `100.115.208.74`, MagicDNS name `docker.tailecf1e4.ts.net`). It accepts public HTTPS requests on port 443 at [https://docker.tailecf1e4.ts.net/](https://docker.tailecf1e4.ts.net/) and forwards them over the home network to **CT 102** at `http://<LINKSTACK_LAN_IP>:80`. CT 102 is a separate Debian 13 LXC running LinkStack with Apache2; the app is under `/var/www/html/linkstack`, and my profile route is `/@eddycak37`.
 
 The request path is: a visitor opens the public HTTPS hostname without joining my tailnet; Funnel on CT 101 receives the request and proxies it over HTTP to LinkStack on CT 102. The LinkStack LXC is not exposed directly to the public internet. HTTPS protects the visitor's connection to Funnel; the internal CT 101-to-CT 102 connection is HTTP on my home network.
 
@@ -311,7 +330,7 @@ Tailscale encrypts device traffic, but encryption is only one part of a secure s
 - Review who can use an exit node and what traffic it can forward. Selecting a home exit node sends that client's general internet traffic through the home connection.
 - Keep access policies narrow enough for the services and people that need them. A tailnet connection alone should not be treated as application-level authorization.
 - Avoid publishing admin interfaces directly to the internet unless there is a specific need and an appropriate security design.
-- Avoid publishing private or Tailscale IP addresses, device names, tailnet names, email addresses, or account details unless they are necessary and deliberately approved for the documentation's audience. This README includes only the CT 101-to-CT 102 addresses needed to explain the public Funnel path; never include authentication keys or other credentials.
+- Avoid publishing private or Tailscale IP addresses, device names, tailnet names, email addresses, or account details unless they are necessary and deliberately approved for the documentation's audience. This README includes CT 101's Tailscale address for the private service URLs; LAN addresses use placeholders. Never include authentication keys or other credentials.
 
 The screenshots originally committed with this repository contain personal account information, tailnet/device identifiers, and private or Tailscale IP addresses; their admin-console UI is also dated. They are intentionally **not embedded in this README**. The image files have been left in the repository unchanged. Review and redact them before sharing them elsewhere; other examples in this text use placeholders such as `<TAILSCALE_IP>`, `<DOCKER_LXC_IP>`, and `<TAILNET_NAME>`.
 
