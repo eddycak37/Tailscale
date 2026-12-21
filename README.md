@@ -13,6 +13,7 @@ This README combines that story with the setup I actually run, explanations of t
 - [Create a tailnet and add devices](#create-a-tailnet-and-add-devices)
 - [Install Tailscale in a Proxmox LXC](#install-tailscale-in-a-proxmox-lxc)
 - [Use the LXC as an exit node](#use-the-lxc-as-an-exit-node)
+- [Tailscale Funnel](#tailscale-funnel)
 - [Subnet routing is a separate feature](#subnet-routing-is-a-separate-feature)
 - [DNS, AdGuard Home, and MagicDNS](#dns-adguard-home-and-magicdns)
 - [Taildrop](#taildrop)
@@ -191,6 +192,30 @@ Advertising, approving, and using an exit node are separate steps:
 The client-to-device tailnet connection and the client's general internet traffic are different flows. Selecting an exit node sends the client's default internet routes through the chosen device, subject to client settings, OS behavior, firewall rules, and policy. It does not automatically make every device on the home LAN reachable, and it does not mean other clients are using the exit node.
 
 For the official feature guide, see [Tailscale exit nodes](https://tailscale.com/docs/features/exit-nodes).
+
+## Tailscale Funnel
+
+**Tailscale Funnel** publishes a configured service to the public internet through a public HTTPS endpoint. This is different from **Tailscale Serve**, which makes a service available privately to devices in the tailnet. Tailnet-only access requires an authorized tailnet connection; Funnel visitors can reach the published endpoint without joining my tailnet.
+
+In my setup, LinkStack runs in CT 102 and serves HTTP on its internal port 80. Funnel runs in the Docker LXC, CT 101, where Tailscale is installed. It accepts HTTPS requests on port 443 at [https://docker.tailecf1e4.ts.net/](https://docker.tailecf1e4.ts.net/) and forwards them to LinkStack over the internal HTTP service. HTTPS encrypts the visitor's connection to the public endpoint; the internal service remains HTTP.
+
+The owner reports testing the public endpoint and confirming that it is working.
+
+Funnel runs in CT 101 because that is the container with Tailscale and the path to the LinkStack service. LinkStack stays in CT 102; it does not need to be moved or treated as the exit node. This is separate from the exit-node configuration: an exit node routes a client's general internet traffic only when that client selects it, while Funnel publishes this configured service for public access. Neither feature enables the other.
+
+On CT 101, inspect Funnel with:
+
+```sh
+tailscale funnel status
+```
+
+To disable the public HTTPS endpoint on port 443:
+
+```sh
+tailscale funnel --https=443 off
+```
+
+Disabling Funnel does not stop LinkStack or change the exit-node configuration. Because Funnel makes the configured service publicly reachable, it does not provide application-level authentication or protect LinkStack's admin interface. Use a strong LinkStack admin password, disable public registration if it is unnecessary, and keep both LinkStack and Tailscale updated.
 
 ## Subnet routing is a separate feature
 
