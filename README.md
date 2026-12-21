@@ -1,113 +1,313 @@
-<h1 align="center"> Tailscale </h1>
+﻿# Tailscale for my homelab
 
-<div align="center">
-<img src="https://cdn.sanity.io/images/w77i7m8x/production-v2/8e0455b2d9b33c6151016afdf2ea81d7623c2f04-1200x628.png" width= 500"/>
-</div>
+A practical, personal guide to how I use Tailscale to reach my homelab from my own devices. It grew out of a simple problem: I wanted to check on my first server when I was away from home, and I did not yet understand networking well enough to make the options I tried work.
 
-Back in july, after setting up my first homelab, I wasn't able to access my server when I was out and it was something that was bothering me since I wanted to be able to monitor it from anywhere. I had to do a lot of research and asked some Ai chatbot to find a way. At first, some suggestions were to forward my ports with the router and create a domain that would redirect to my server. The configuration was hard to do because I had zero knowledge whatsoever. The problem with it is that it wasn't very secure because you actually open a port toward your private network, thus leading to an easier access in your private network. At that time, I didn't know it was a security problem because after trying to set everything up, I believe that I still didn't achieve it because I end up trying Cloudflared tunnels.
-
-With Cloudflare tunnels, you can still use the domain you created, but it would be more secure withing the Cloudflare network as long as you add Zero trust (Rules within your connection) and Cloudflare's built-in security. With all honesty, doing all the setup was a pain in the ass because I still barely knew nor understood how everything could work. I had to create a tunnel within the cloudflare network that would connect with my domain to my server. Guess what, after creating accounts, setting up some configuration and creating a domain towards the IPs I wished to be redirected, I believe it still didn't work again because else I wouldn't be talking about Tailscale today. 
-
-You see, with Tailscale, I was able to achieve what I wanted but the security is not the same as Cloudflare. The difference is in the connections. Cloudflare, with Zero trust configured and the built-in security features, would make your connection secure while Tailscale is a mesh connection between your devices within a Virtual Private Network (Peer-to-peer mesh Virtual Private Network). Does it make Cloudflare more secure than Tailscale? Yes and no, they just have different protocol of security and utilities. Cloudflare uses tunnels for routing traffic so it's good for web-facing services while Tailscale is a VPN for your devices. In my case, Tailscale was a better option knowing that I would be the only one using it.
-
-Also, the configuration between these two are completely different.
-
->[!NOTE]
->If I would've setup my domains properly, forwarding ports correctly or even setting up Cloudflare the right way, Tailscale wouldn't be needed in my Proxmox server. However, I'm really happy to have discovered this VPN because it was so easy to install. But the most interesting fact is it's a Canadian company based in Toronto!
+This README combines that story with the setup I actually run, explanations of the networking concepts I learned, and clearly marked examples for readers whose environments differ. It is not a claim that every feature below is enabled in my tailnet.
 
 ## Table of contents
-- Installation
-  - Computer
-  - LXC container
-  - Phones/Tablet
-  - Server
-- Configuration
-   - General settings
-      - Taildrop
-   - DNS configuration for Adguard
-- Conclusion
-  - Headscale
 
-## Installation
+- [Why I chose Tailscale](#why-i-chose-tailscale)
+- [Tailscale, tailnets, and VPNs](#tailscale-tailnets-and-vpns)
+- [My homelab](#my-homelab)
+- [How the pieces fit together](#how-the-pieces-fit-together)
+- [Create a tailnet and add devices](#create-a-tailnet-and-add-devices)
+- [Install Tailscale in a Proxmox LXC](#install-tailscale-in-a-proxmox-lxc)
+- [Use the LXC as an exit node](#use-the-lxc-as-an-exit-node)
+- [Subnet routing is a separate feature](#subnet-routing-is-a-separate-feature)
+- [DNS, AdGuard Home, and MagicDNS](#dns-adguard-home-and-magicdns)
+- [Taildrop](#taildrop)
+- [Troubleshooting](#troubleshooting)
+- [Security and maintenance](#security-and-maintenance)
+- [What I learned](#what-i-learned)
+- [Related projects](#related-projects)
+- [A note about Headscale](#a-note-about-headscale)
+- [References](#references)
 
-The installation of Tailscale really depends on the devices. However, the first step is to create your Tailnet. Pretty easy step if you ask me. 
+## Why I chose Tailscale
 
-You only have to go to the official [Tailscale ](https://tailscale.com/) website and click on **Get started - It's free!**. It will ask you how you want to sign in. Since it's your first time, you just have to click on the sign-in options such as Google, Microsoft, Github, etc. That's where you will answer questions about your usage and how your heard about them. Just stuff used for their analytics, nothing special here. 
+When I first set up a homelab, I wanted to monitor and reach it while away from home. I started by researching router port forwarding and domains. That approach was confusing for a beginner, and I learned that exposing a service through a forwarded port can make it reachable from the public internet. The exact risk depends on what is exposed and how the router, firewall, and service are configured; a forwarded port does not automatically expose an entire private network, but it does deserve careful security decisions.
 
-Next page will be how you wish to add your first device. Like I said, the configuration is very different depending on the device, but the connection process is all the same. Connect to your Tailnet with the sign-in option used from the start.
+I also tried Cloudflare Tunnel and Zero Trust. They can be useful for publishing selected web applications behind identity-aware policies, but I struggled to understand and configure the pieces at the time. I never got my early setup working the way I wanted.
 
-### Computer
+Tailscale was a more approachable fit for my personal goal: connect my own devices to my homelab without making each service a public-facing website. That does not make Tailscale universally safer or better than Cloudflare, a carefully configured VPN, or another design. They solve different problems and have different trust models. A tunnel can be a good fit for a web app that should be reachable by other people; a private tailnet is a natural fit when the devices I control need private connectivity.
 
-Depending on if you have a Linux, Windows or Mac, just select the the option between these three and it will tell you how to configure them. 
+The main thing I gained was a working remote-access setup and a reason to learn what the network was doing instead of treating it as magic.
 
-In my case, I am using Window for all my computers since my Lenovo who had Linux is now used for Proxmox so I only have to download [Tailscale](https://tailscale.com/download/windows) and then connect to my Tailnet with the sign-in option used. 
+## Tailscale, tailnets, and VPNs
 
-For Linux, if you choose this option, it will let you copy a *curl* command to paste into your terminal then follow the steps showed. 
+A **tailnet** is the private network of devices associated with a Tailscale account or organization. After a device is authenticated and added, Tailscale coordinates secure connectivity between tailnet devices. Tailscale uses WireGuard-based encryption for device traffic. It tries to establish direct peer-to-peer connections when possible; when network conditions prevent that, encrypted traffic can be relayed through a DERP server.
 
-For MacOS, go to the appstore and download the [Tailscale](https://apps.apple.com/ca/app/tailscale/id1475387142?mt=12) app and same connection process.
+The coordination service helps devices discover one another and exchange the information needed to connect. It is not the same thing as sending every packet through a traditional central VPN gateway. A direct path is not guaranteed, and a relay may be used when direct connectivity is unavailable.
 
-Other OS, here's the official documentation page of [Tailscale](https://tailscale.com/kb/1347/installation)
+| Approach | Typical traffic path | Common use |
+| --- | --- | --- |
+| Traditional remote-access VPN | A client connects to a central VPN gateway, which routes permitted traffic onward. | Enter a private network through a controlled gateway. |
+| Tailscale mesh connectivity | Authenticated devices can connect to one another over encrypted paths; connections are direct when possible and may use a DERP relay when needed. | Private device-to-device access without manually building a central VPN gateway. |
+| Tailscale exit node | A selected tailnet device becomes the gateway for a client's general internet traffic. | Use another network's internet egress, such as a trusted home connection, while travelling. |
+| Tailscale subnet router | A Tailscale device advertises routes to a private IP subnet. | Reach selected devices on a LAN that do not run Tailscale themselves. |
 
-### LXC container
+These are related but distinct capabilities. Installing Tailscale on one Linux container does not automatically make every VM, LXC, or Docker application a tailnet device. An exit node routes a client's default internet traffic when that client selects it; a subnet router advertises specific private-network routes. Neither should be assumed to be configured just because Tailscale is installed.
 
-If you wish to install Tailscale in your containers within Proxmox, you can follow the link to [Proxmox VE Helper-Script](https://community-scripts.github.io/ProxmoxVE/scripts?id=add-tailscale-lxc) and follow the steps on the page.
+## My homelab
 
->[!TIP]
->This script may not work for some containers. If you do get a message, go to my next step **Server** or find out by yourself :)
+Here is the hardware and layout relevant to this setup. Resource values are the configuration I have recorded; I am not listing a Proxmox VE version or specifications for CT 100 and CT 102 because I have not documented them here.
 
+| Layer / ID | What runs there | Recorded details |
+| --- | --- | --- |
+| Hardware | Lenovo ThinkPad T480 | Intel Core i5-8350U, 16 GB DDR4-2400, 2 TB NVMe |
+| Hypervisor | Proxmox VE on the T480 | Hosts the Linux containers below; version not specified. |
+| CT 100 | AdGuard Home | DNS resolver for my setup. |
+| CT 101 | Debian 13 Docker LXC | 6 CPUs, 8 GB RAM, 512 MB swap, 50 GB root disk. Tailscale is installed here, alongside Docker and its services. |
+| CT 102 | LinkStack LXC | LinkStack; no resource specifications listed. |
 
-### Phones/Tablets
+**Important distinction:** Proxmox VE is the hypervisor on the physical host. An LXC is an operating-system container that shares the host's Linux kernel. Docker containers run inside the Debian LXC in CT 101. A virtual machine is different: it has its own guest kernel and more hardware virtualization overhead. In this homelab, putting Tailscale in CT 101 gives that LXC a tailnet identity and lets me reach services exposed through it. It does not enroll every Docker container, other LXC, or VM into the tailnet.
 
-For iOS devices, go to the appstore and download the [Tailscale iOS app](https://apps.apple.com/us/app/tailscale/id1470499037?ls=1). Install it and connect to your Tailnet with the same proccess. For Android devices, go to the Google Play Store and download the [Tailscale Android app](https://play.google.com/store/apps/details?id=com.tailscale.ipn). Same proccess with the connection.
+## How the pieces fit together
 
-### Server
+The diagram shows the roles, not private addresses or a guarantee that every service listens on every interface. Tailscale runs in CT 101; the Docker applications remain separate containers managed by Docker. AdGuard Home is a separate LXC. I use it as the tailnet DNS resolver, and MagicDNS is enabled.
 
-With tailscale, you can add your server as an exit-node. That makes all your LXC containers and VMs accessible within your Tailnet without having to install Tailscale on each of them (If I'm not wrong). This option won't be showed when you add your first device, but when you get into the GUI. In the machines page, you have to click on **Add device** and select **Linux Server**. On the new page, there will be three steps:
+```mermaid
+flowchart LR
+    subgraph Away[My personal devices, away from home]
+        Laptop[Computer with Tailscale]
+        Phone[Phone or tablet with Tailscale]
+    end
 
-1. Set up device
-2. Set up authentication key
-3. Generate install script
+    subgraph Tailnet[My Tailscale tailnet]
+        Mesh[Encrypted device connectivity<br/>direct when possible, DERP relay if needed]
+    end
 
-What we want is in the first step where it says *Use as exit node*. You have to check that one. Then generate the install script and paste it into your Proxmox Shell. It will create a container for Tailscale and then same process for the connection.
+    subgraph Homelab[Proxmox VE on Lenovo ThinkPad T480]
+        subgraph DockerLXC[Debian 13 Docker LXC, CT 101]
+            Node[Tailscale node<br/>advertises IPv4 and IPv6 exit routes]
+            Apps[Docker services<br/>reachable when their ports and network allow]
+        end
+        DNS[AdGuard Home, CT 100<br/>DNS resolver]
+        LinkStack[LinkStack LXC, CT 102]
+    end
 
-![Linux device](addlinuxserver.PNG)
+    Internet[Public internet]
 
-Now, to use your Tailscale container as an *Exit node*, you have to manually configure it on your device. For Windows, right-click on Tailscale from your background apps list, hover on Exit node and select your server. In my case, it is named *tailscale*. For your mobile devices, in the app, click on *Exit node* and select your Exit node to Enable it. For Linux and MacOS, I can't really tell since I don't use none of them.
+    Laptop --> Mesh
+    Phone --> Mesh
+    Mesh --> Node
+    Node --> Apps
+    Mesh -. DNS requests, when the resolver path is reachable .-> DNS
+    Node -->|Only when a client selects this exit node| Internet
+```
 
-### Configuration
+A client can still connect to ordinary tailnet devices without selecting an exit node. Selecting the home exit node changes that client's default internet route; it is not required for every private connection. Reaching CT 100 or CT 102 as a device is a separate matter: that requires the right network path, such as Tailscale installed on the device or an explicitly configured route. The diagram does not imply that I advertise a LAN subnet.
 
-For the configuration, I haven't done much for it since Tailscale is for me a straight out the box ready to use platform. The only thing I changed was in the *General settings* and the DNS page configuration.
+## Create a tailnet and add devices
 
-#### General settings
-##### Taildrop
+1. Visit [tailscale.com](https://tailscale.com/) and create an account or sign in with an identity provider you use. This creates or joins a tailnet.
+2. Install Tailscale on each personal device you want to connect. Sign in to the same tailnet and approve the device if your tailnet's device-approval settings require it.
+3. Open the [Tailscale documentation](https://tailscale.com/docs/) or the relevant platform instructions below if the app's sign-in flow differs.
+4. Check that the device appears online in the admin console and in the client's device list. The admin console is also where administrators manage devices, DNS, access rules, and advertised routes.
 
-With Tailscale, there's a nice built-in feature called **Taildrop**. It allows you to send files between all your devices. You only have to check the *Send files* and that's it.
+| Device | Official installation page | Typical connect flow |
+| --- | --- | --- |
+| Windows | [Tailscale for Windows](https://tailscale.com/download/windows) | Install the app, open it, and sign in to the intended tailnet. |
+| Linux | [Distribution-specific Linux instructions](https://tailscale.com/docs/install/linux) | Choose the instructions for the exact distribution and version, install the package, then authenticate with `tailscale up`. The [Linux download page](https://tailscale.com/download/linux) also links to these instructions. |
+| macOS | [Tailscale for macOS](https://tailscale.com/download/mac) | Install the app, start it, and sign in to the intended tailnet. |
+| iPhone / iPad | [Tailscale for iOS](https://tailscale.com/download/ios) | Install the app from the linked official distribution, sign in, and allow the requested VPN configuration. |
+| Android | [Tailscale for Android](https://tailscale.com/download/android) | Install the app from the linked official distribution, sign in, and approve its VPN connection request. |
 
-![General Settings](generalsettings.PNG)
+Use the Tailscale site for current download options and client-specific prompts. On phones, the operating system may ask permission to add a VPN configuration; that is how the Tailscale app creates the device's VPN connection. A device can be signed in but still be offline, blocked by device approval, or unable to reach a particular service due to access policy or local firewall rules.
 
-#### DNS configuration for Adguard Home
+Useful checks on a connected device:
 
-Since I am using Adguard Home for resolving my DNS queries, I have to make sure that my Tailscale is using it. To do that, you have to go in the **DNS** section and scroll down until you see **Nameservers**. In this section, you will see *Global nameservers* and an option to *Override DNS servers*. Check that one and write your DNS in the box. You can either change the list and put your DNS on top or delete the other DNS.
+```sh
+tailscale status
+tailscale ip -4
+tailscale ping <DEVICE_NAME>
+```
 
-![DNS setting](dnspage.PNG)
+`tailscale status` lists known tailnet peers and their connection state. `tailscale ip -4` prints this device's Tailscale IPv4 address. `tailscale ping` checks connectivity to a peer by its tailnet device name; it is a diagnostic, not a test of every application port.
 
-## Conclusion
+## Install Tailscale in a Proxmox LXC
 
-That's it for the installation and configuration process of my Tailscale VPN. When I first configured it, I won't lie it took me a long time to understand all the sections and how to manage my devices. Reading documentations on the official page, some reddit threads and watching youtube videos.
+### What I run
 
-Here's how my Tailscale look
+Tailscale is installed **inside the Debian 13 Docker LXC, CT 101**. It is not installed separately in each Docker application, and I did not install it on the Proxmox host as part of this setup. CT 101 is configured as an exit node, with IPv4 and IPv6 forwarding enabled and both default routes advertised. That configuration is working for my personal devices. The exact private addresses and device names are intentionally not published here.
 
-![Machines](machinepage.PNG)
+Installing Tailscale in an LXC is possible, but the container must have the networking access needed by Tailscale. Depending on the Proxmox and container configuration, this can involve access to `/dev/net/tun`, network capabilities, forwarding settings, and compatible firewall/routing rules. Requirements vary with the host kernel and container configuration. Prefer the least privilege that works; do not make a container privileged or enable unrestricted nesting as a reflex. Check the current Tailscale and Proxmox guidance for your environment.
 
-### Headscale
+The [Proxmox VE Community Helper-Scripts project](https://community-scripts.github.io/ProxmoxVE/) includes community-maintained scripts and may be one way to create or configure a service container. It is **optional**, is not my current installation method, and is not an official Tailscale installation path. Read and understand any script before running it, verify what it changes, and decide whether its permissions and maintenance model fit your setup.
 
-I just found out that you could actually self-host your own Tailscale network. More control and all your data passes in your own server instead of Tailscale's server. I didn't install it yet, but I'm planning to add it on my server. Stay tuned for an update!
+### Generic Debian example
 
->[!NOTE]
->Am I going to use Headscale over Tailscale? I don't know, but the fact that you can self-host your own VPN is something I really look forward to.
+This is an example for a Debian-based Linux guest with suitable container networking permissions. It is not a copy of my complete LXC configuration, and it is not a universal one-command installer. Follow the [official distribution-specific Linux installation instructions](https://tailscale.com/docs/install/linux) for the exact distribution and release to configure the package source and install Tailscale.
 
-<div align="center">
-<img src="https://repository-images.githubusercontent.com/273871859/f1e0953c-56b1-48a2-8f36-80b784329303" width= 500"/>
-</div>
+After installing the package, a typical systemd-based Debian guest can start the daemon and authenticate like this:
 
+```sh
+sudo systemctl enable --now tailscaled
+sudo tailscale up
+```
 
+`tailscale up` displays an authentication URL when interactive login is needed. Open it, sign in to the intended tailnet, and authorize the device. Do not paste an authentication key or generated install script into a public issue or README. Then verify the daemon and the new tailnet connection:
+
+```sh
+systemctl status tailscaled
+tailscale status
+tailscale ip -4
+```
+
+The service name, package steps, and container permissions can vary by distribution and Proxmox configuration. If the daemon cannot access TUN or configure routes, fix the guest/host networking deliberately rather than granting broad privileges without understanding the effect.
+
+## Use the LXC as an exit node
+
+An **exit node** is a Tailscale device that a client can select as its gateway for general internet traffic. In my setup, CT 101 is configured as an exit node and advertises both IPv4 and IPv6 default routes (`0.0.0.0/0` and `::/0`). IPv4 and IPv6 forwarding are enabled, and I have confirmed the configuration works.
+
+Advertising, approving, and using an exit node are separate steps:
+
+1. **Enable forwarding on the Linux device.** Forwarding lets the Linux kernel route packets that arrive on one interface onward through another. The following is the requested illustrative persistent configuration for a Linux exit node; review the target system's existing sysctl policy before applying it.
+
+   ```sh
+   sudo tee /etc/sysctl.d/99-tailscale.conf <<'EOF'
+   net.ipv4.ip_forward = 1
+   net.ipv6.conf.all.forwarding = 1
+   EOF
+   sudo sysctl -p /etc/sysctl.d/99-tailscale.conf
+   ```
+
+   `net.ipv4.ip_forward` enables IPv4 forwarding. `net.ipv6.conf.all.forwarding` enables IPv6 forwarding for interfaces. The file under `/etc/sysctl.d/` keeps these settings across reboots; `sysctl -p` applies the file immediately.
+
+2. **Advertise the exit-node capability.** On the Linux device, run:
+
+   ```sh
+   sudo tailscale set --advertise-exit-node
+   ```
+
+   This asks Tailscale to advertise the device as an exit node. Check `tailscale status` and the admin console for the device's advertised routes and approval state.
+
+3. **Approve or enable it in the admin console if required.** Tailnet policy and current admin-console controls determine whether an administrator must approve the advertised routes before clients can use them. Advertising alone does not force any client to route through the device.
+
+4. **Select it on each client that should use it.** Choose the exit node in that device's Tailscale client settings. To stop using it, deselect the exit node or choose no exit node. A different client can continue using it independently.
+
+5. **Verify the result.** Confirm the client reports the selected exit node, test access to the intended destinations, and compare the client's observed public internet egress before and after selection if that is appropriate for your network. Check IPv4 and IPv6 behavior separately; a working IPv4 path does not prove that IPv6 is forwarded correctly.
+
+The client-to-device tailnet connection and the client's general internet traffic are different flows. Selecting an exit node sends the client's default internet routes through the chosen device, subject to client settings, OS behavior, firewall rules, and policy. It does not automatically make every device on the home LAN reachable, and it does not mean other clients are using the exit node.
+
+For the official feature guide, see [Tailscale exit nodes](https://tailscale.com/docs/features/exit-nodes).
+
+## Subnet routing is a separate feature
+
+A **subnet router** advertises routes to a private IP network so tailnet clients can reach devices on that network that do not run Tailscale themselves. For example, an administrator could configure a router to advertise a home LAN route, then approve that route in the admin console and select/accept it on the relevant clients as required by the platform and policy.
+
+That differs from an exit node:
+
+| Feature | What is routed | Typical advertised route |
+| --- | --- | --- |
+| Exit node | A client's general internet traffic | `0.0.0.0/0` and, when configured, `::/0` |
+| Subnet router | Traffic for a specific private network | A LAN prefix such as `<LAN_SUBNET_CIDR>` |
+
+An optional example, **not known to be configured in my homelab**, is:
+
+```sh
+sudo tailscale set --advertise-routes=<LAN_SUBNET_CIDR>
+```
+
+Replace the placeholder with a real network prefix only after confirming the router has a valid path to that network. Route advertisement, administrator approval, client route acceptance, IP forwarding, firewall rules, and return routing all matter. I am not claiming that CT 101 advertises any home-LAN subnet. See [Tailscale subnet routers](https://tailscale.com/docs/features/subnet-routers) for current requirements.
+
+## DNS, AdGuard Home, and MagicDNS
+
+DNS translates names into IP addresses. In my homelab, **AdGuard Home (CT 100) is the DNS resolver configured for Tailscale**, and **MagicDNS is enabled**. The resolver's real address is not included in this repository; use `<ADGUARD_IP>` as a placeholder when adapting the instructions.
+
+In the Tailscale admin DNS settings, global nameservers specify resolvers for devices in the tailnet. The **Override DNS servers** setting controls whether Tailscale clients use the configured nameservers in preference to DNS servers provided by their local network. The exact interaction can vary by client operating system and its DNS behavior, so verify it on the devices you use. Do not remove working nameservers or disable OS security protections just to make a test pass.
+
+For a resolver running at home, connectivity matters as much as the DNS setting. The client must have a route to `<ADGUARD_IP>` and the resolver must accept requests from that source. If the resolver is reachable only from the home LAN, a remote client may not be able to contact it unless an appropriate network path exists, such as a subnet route or a selected exit node that can reach that LAN. An exit node does not guarantee that every LAN service is reachable; routing, firewall rules, and AdGuard's listen/access configuration still apply.
+
+**MagicDNS** gives tailnet devices names that can be used instead of their Tailscale IP addresses. It is a DNS convenience for devices in the tailnet, not a route, firewall rule, or authorization grant. It does not by itself resolve every custom home-LAN name, nor does it make an otherwise unreachable resolver reachable. Keep the distinction clear:
+
+- **Tailscale connectivity** provides the network path between authorized devices.
+- **AdGuard Home** resolves DNS queries according to its configuration and upstreams.
+- **MagicDNS** provides names for tailnet devices.
+
+See the official guides for [DNS in Tailscale](https://tailscale.com/docs/reference/dns-in-tailscale) and [MagicDNS](https://tailscale.com/docs/features/magicdns).
+
+## Taildrop
+
+[Taildrop](https://tailscale.com/docs/features/taildrop) is Tailscale's feature for transferring files between supported devices in a tailnet. As currently documented, an administrator must opt in to the Send Files feature in the tailnet's General settings; its availability and UI can change. It is useful for an occasional device-to-device transfer; it is not a shared file server, backup system, or replacement for a service such as Nextcloud.
+
+Availability and the send/receive experience depend on the client platform and current Tailscale version. Make sure both devices are signed in to the intended tailnet, online, and allowed to exchange files. If a device does not offer Taildrop, check the current platform support in the official documentation rather than assuming the feature is present everywhere. My older admin-console screenshot showed the Send files setting, but the current UI and controls may differ.
+
+## Troubleshooting
+
+Start with read-only checks and follow the path from device authentication, to tailnet connectivity, to routing, and finally to the application or DNS service. A successful `tailscale ping` proves neither that a web app is listening nor that its firewall allows the application's port.
+
+| Symptom | Checks and next steps |
+| --- | --- |
+| Device is missing from the admin console | Confirm it signed in to the intended tailnet. Check whether device approval is required, the login expired, or an authentication flow is still pending. |
+| Device appears offline | Check the Tailscale app/daemon, local internet access, and whether the device is awake. On Linux, inspect `systemctl status tailscaled` and `tailscale status`. |
+| Peer is listed but unreachable | Check the device's Tailscale address with `tailscale ip -4`, run `tailscale ping <DEVICE_NAME>`, and inspect `tailscale netcheck`. Confirm both devices are online and tailnet access policy permits the connection. |
+| Tailnet device connects, but a service does not | Check that the application is running, listening on the expected interface/port, and reachable from the LXC. Review Docker port publishing, host/LXC firewall rules, and service logs. Tailscale does not automatically publish every Docker port. |
+| DNS names fail, but IP connectivity works | Check the tailnet DNS settings, MagicDNS status, client DNS behavior, and whether the configured resolver is reachable. Compare a lookup by name with a connection to a known, authorized IP. |
+| AdGuard Home cannot be reached remotely | Confirm `<ADGUARD_IP>` is correct on the private network, the resolver listens on a reachable interface, and there is a route from the client. A private LAN address is not reachable over Tailscale without a valid route or a suitable selected exit node. Check firewall rules and AdGuard's client access settings. |
+| Exit node is not offered to a client | Confirm the node is online, `--advertise-exit-node` is enabled, its default routes are approved in the admin console if required, and the client app supports exit-node selection. |
+| Exit node is selected but internet traffic fails | Check forwarding, routes, firewall/NAT behavior, and the LXC's network access. Test IPv4 and IPv6 separately; verify `0.0.0.0/0` and `::/0` as appropriate. Confirm the client actually selected the node. |
+| Exit node works for IPv4 but not IPv6 (or the reverse) | Check the matching forwarding sysctl and route family on the exit node and client. A successful test for one IP family does not validate the other. |
+| LXC cannot start Tailscale networking | Review Proxmox container permissions, TUN access, capabilities, host-kernel support, and firewall configuration. Avoid resolving this by blindly making the LXC privileged or enabling unrestricted nesting. |
+| MagicDNS name does not resolve | Verify MagicDNS is enabled for the tailnet, the device is signed in, and its name is visible in the admin console. Check client DNS settings and possible local search-domain conflicts. |
+
+Useful checks on the Linux LXC:
+
+```sh
+systemctl status tailscaled
+tailscale status
+tailscale ip -4
+tailscale netcheck
+tailscale ping <DEVICE_NAME>
+ip route
+sysctl net.ipv4.ip_forward
+sysctl net.ipv6.conf.all.forwarding
+```
+
+`ip route` shows IPv4 routes; use `ip -6 route` when inspecting IPv6 routes. The two `sysctl` commands should report `1` on a Linux device configured to forward the corresponding protocol. These commands inspect state; they do not reset Tailscale or remove configuration.
+
+## Security and maintenance
+
+Tailscale encrypts device traffic, but encryption is only one part of a secure setup. It does not patch vulnerable applications, secure a compromised endpoint, replace a host firewall, or decide which users should access which services. Authentication, device approval, and access policies determine who can join and what the tailnet permits; configure and review those controls for your use case.
+
+- Protect the identity-provider account used for the tailnet with strong authentication and multi-factor authentication where available.
+- Review the device list periodically and remove devices that are lost, retired, or no longer trusted. Use device approval if it fits your threat model.
+- Keep Tailscale, Proxmox, Debian, Docker images, and exposed applications updated.
+- Treat authentication keys and login links as credentials. Do not publish them, commit them, or leave them in shell history or screenshots.
+- Review who can use an exit node and what traffic it can forward. Selecting a home exit node sends that client's general internet traffic through the home connection.
+- Keep access policies narrow enough for the services and people that need them. A tailnet connection alone should not be treated as application-level authorization.
+- Avoid publishing admin interfaces directly to the internet unless there is a specific need and an appropriate security design.
+- Do not publish private or Tailscale IP addresses, device names, tailnet names, email addresses, or account details in screenshots or documentation.
+
+The screenshots originally committed with this repository contain personal account information, tailnet/device identifiers, and private or Tailscale IP addresses; their admin-console UI is also dated. They are intentionally **not embedded in this README**. The image files have been left in the repository unchanged. Review and redact them before sharing them elsewhere; the current text uses placeholders such as `<TAILSCALE_IP>`, `<DOCKER_LXC_IP>`, and `<TAILNET_NAME>` instead.
+
+## What I learned
+
+This project started as a way to check my homelab remotely. Along the way I learned the difference between exposing a public web service and creating private device connectivity; what a tailnet and mesh VPN are; how DNS names differ from network routes; why IP forwarding is needed for an exit node; and how Proxmox, an LXC, Docker, and a VM fit together.
+
+I also learned not to assume that installing a VPN client automatically grants access to every service or device behind it. The route, firewall, DNS, client selection, and tailnet policy all matter. Tailscale made remote access approachable for my use case, and the networking details became easier to learn once I had a setup I could test.
+
+## Related projects
+
+- [Homelab-Journey](https://github.com/eddycak37/Homelab-Journey) - notes and projects from my homelab journey.
+- [Proxmox-VE](https://github.com/eddycak37/Proxmox-VE) - my Proxmox VE-related project and configuration notes.
+- [Adguard-Home](https://github.com/eddycak37/Adguard-Home) - my AdGuard Home project.
+- [Docker-Media-Server](https://github.com/eddycak37/Docker-Media-Server) - my Docker media-server project.
+- [Nextcloud](https://github.com/eddycak37/Nextcloud) - a historical project; it is no longer active.
+
+## A note about Headscale
+
+[Headscale](https://github.com/juanfont/headscale) is an open-source, self-hosted implementation of the Tailscale coordination server. It is something I may explore in the future if I want to operate more of the coordination layer myself. It is **not installed in this homelab** and is not required for my current Tailscale setup. Self-hosting the coordination server changes operational responsibilities and should not be assumed to provide feature-for-feature equivalence with Tailscale's hosted service.
+
+## References
+
+- [Tailscale](https://tailscale.com/)
+- [Tailscale documentation](https://tailscale.com/docs/)
+- [Distribution-specific Linux installation instructions](https://tailscale.com/docs/install/linux)
+- [Linux download page](https://tailscale.com/download/linux)
+- [Exit nodes](https://tailscale.com/docs/features/exit-nodes)
+- [Subnet routers](https://tailscale.com/docs/features/subnet-routers)
+- [DNS in Tailscale](https://tailscale.com/docs/reference/dns-in-tailscale)
+- [MagicDNS](https://tailscale.com/docs/features/magicdns)
+- [Taildrop](https://tailscale.com/docs/features/taildrop)
+- [Headscale](https://github.com/juanfont/headscale)
