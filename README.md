@@ -67,7 +67,7 @@ Here is the hardware and layout relevant to this setup. Resource values are the 
 
 ## How the pieces fit together
 
-The diagram shows the roles, not private addresses or a guarantee that every service listens on every interface. Tailscale runs in CT 101; the Docker applications remain separate containers managed by Docker. AdGuard Home is a separate LXC. I use it as the tailnet DNS resolver, and MagicDNS is enabled.
+The diagram shows the roles and the public Funnel request path; it does not mean every service listens on every interface. Tailscale runs in CT 101; the Docker applications remain separate containers managed by Docker. AdGuard Home is a separate LXC. I use it as the tailnet DNS resolver, and MagicDNS is enabled.
 
 ```mermaid
 flowchart LR
@@ -76,6 +76,8 @@ flowchart LR
         Phone[Phone or tablet with Tailscale]
     end
 
+    Visitor[Public visitor<br/>does not need to join my tailnet]
+
     subgraph Tailnet[My Tailscale tailnet]
         Mesh[Encrypted device connectivity<br/>direct when possible, DERP relay if needed]
     end
@@ -83,10 +85,11 @@ flowchart LR
     subgraph Homelab[Proxmox VE on Lenovo ThinkPad T480]
         subgraph DockerLXC[Debian 13 Docker LXC, CT 101]
             Node[Tailscale node<br/>advertises IPv4 and IPv6 exit routes]
+            Funnel[Tailscale Funnel<br/>public HTTPS :443]
             Apps[Docker services<br/>reachable when their ports and network allow]
         end
         DNS[AdGuard Home, CT 100<br/>DNS resolver]
-        LinkStack[LinkStack LXC, CT 102]
+        LinkStack[Debian 13 LinkStack LXC, CT 102<br/>Apache2 :80]
     end
 
     Internet[Public internet]
@@ -95,6 +98,8 @@ flowchart LR
     Phone --> Mesh
     Mesh --> Node
     Node --> Apps
+    Visitor -->|HTTPS to public hostname| Funnel
+    Funnel -->|HTTP to 192.168.0.11:80| LinkStack
     Mesh -. DNS requests, when the resolver path is reachable .-> DNS
     Node -->|Only when a client selects this exit node| Internet
 ```
@@ -132,7 +137,7 @@ tailscale ping <DEVICE_NAME>
 
 ### What I run
 
-Tailscale is installed **inside the Debian 13 Docker LXC, CT 101**. It is not installed separately in each Docker application, and I did not install it on the Proxmox host as part of this setup. CT 101 is configured as an exit node, with IPv4 and IPv6 forwarding enabled and both default routes advertised. That configuration is working for my personal devices. The exact private addresses and device names are intentionally not published here.
+Tailscale is installed **inside the Debian 13 Docker LXC, CT 101**. It is not installed separately in each Docker application, and I did not install it on the Proxmox host as part of this setup. CT 101 is configured as an exit node, with IPv4 and IPv6 forwarding enabled and both default routes advertised. That configuration is working for my personal devices. The addresses needed to explain the configured Funnel path are listed below; unrelated private addresses and account details are omitted.
 
 Installing Tailscale in an LXC is possible, but the container must have the networking access needed by Tailscale. Depending on the Proxmox and container configuration, this can involve access to `/dev/net/tun`, network capabilities, forwarding settings, and compatible firewall/routing rules. Requirements vary with the host kernel and container configuration. Prefer the least privilege that works; do not make a container privileged or enable unrestricted nesting as a reflex. Check the current Tailscale and Proxmox guidance for your environment.
 
@@ -199,11 +204,13 @@ For the official feature guide, see [Tailscale exit nodes](https://tailscale.com
 
 **Tailscale Funnel** publishes a configured service to the public internet through a public HTTPS endpoint. This is different from **Tailscale Serve**, which makes a service available privately to devices in the tailnet. Tailnet-only access requires an authorized tailnet connection; Funnel visitors can reach the published endpoint without joining my tailnet.
 
-In my setup, LinkStack runs in CT 102 and serves HTTP on its internal port 80. Funnel runs in the Docker LXC, CT 101, where Tailscale is installed. It accepts HTTPS requests on port 443 at [https://docker.tailecf1e4.ts.net/](https://docker.tailecf1e4.ts.net/) and forwards them to LinkStack over the internal HTTP service. HTTPS encrypts the visitor's connection to the public endpoint; the internal service remains HTTP.
+In my setup, Funnel runs in the Debian 13 Docker LXC, **CT 101** (`192.168.0.192`, Tailscale IP `100.115.208.74`, MagicDNS name `docker.tailecf1e4.ts.net`). It accepts public HTTPS requests on port 443 at [https://docker.tailecf1e4.ts.net/](https://docker.tailecf1e4.ts.net/) and forwards them over the home network to **CT 102** at `http://192.168.0.11:80`. CT 102 is a separate Debian 13 LXC running LinkStack with Apache2; the app is under `/var/www/html/linkstack`, and my profile route is `/@eddycak37`.
 
-The owner reports testing the public endpoint and confirming that it is working.
+The request path is: a visitor opens the public HTTPS hostname without joining my tailnet; Funnel on CT 101 receives the request and proxies it over HTTP to LinkStack on CT 102. The LinkStack LXC is not exposed directly to the public internet. HTTPS protects the visitor's connection to Funnel; the internal CT 101-to-CT 102 connection is HTTP on my home network.
 
-Funnel runs in CT 101 because that is the container with Tailscale and the path to the LinkStack service. LinkStack stays in CT 102; it does not need to be moved or treated as the exit node. This is separate from the exit-node configuration: an exit node routes a client's general internet traffic only when that client selects it, while Funnel publishes this configured service for public access. Neither feature enables the other.
+I verified that Funnel is enabled and running, the public HTTPS hostname responds, Funnel reaches the LinkStack LXC, and the `/@eddycak37` profile route returns HTTP 200.
+
+This public ingress path coexists with CT 101's exit-node configuration. Funnel publishes this one configured service; the exit node routes a client's general internet traffic only when that client selects CT 101. Neither feature enables the other, and the Funnel configuration does not replace or remove the exit-node routes or forwarding settings.
 
 On CT 101, inspect Funnel with:
 
@@ -304,9 +311,9 @@ Tailscale encrypts device traffic, but encryption is only one part of a secure s
 - Review who can use an exit node and what traffic it can forward. Selecting a home exit node sends that client's general internet traffic through the home connection.
 - Keep access policies narrow enough for the services and people that need them. A tailnet connection alone should not be treated as application-level authorization.
 - Avoid publishing admin interfaces directly to the internet unless there is a specific need and an appropriate security design.
-- Do not publish private or Tailscale IP addresses, device names, tailnet names, email addresses, or account details in screenshots or documentation.
+- Avoid publishing private or Tailscale IP addresses, device names, tailnet names, email addresses, or account details unless they are necessary and deliberately approved for the documentation's audience. This README includes only the CT 101-to-CT 102 addresses needed to explain the public Funnel path; never include authentication keys or other credentials.
 
-The screenshots originally committed with this repository contain personal account information, tailnet/device identifiers, and private or Tailscale IP addresses; their admin-console UI is also dated. They are intentionally **not embedded in this README**. The image files have been left in the repository unchanged. Review and redact them before sharing them elsewhere; the current text uses placeholders such as `<TAILSCALE_IP>`, `<DOCKER_LXC_IP>`, and `<TAILNET_NAME>` instead.
+The screenshots originally committed with this repository contain personal account information, tailnet/device identifiers, and private or Tailscale IP addresses; their admin-console UI is also dated. They are intentionally **not embedded in this README**. The image files have been left in the repository unchanged. Review and redact them before sharing them elsewhere; other examples in this text use placeholders such as `<TAILSCALE_IP>`, `<DOCKER_LXC_IP>`, and `<TAILNET_NAME>`.
 
 ## What I learned
 
