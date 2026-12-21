@@ -4,6 +4,8 @@ A practical, personal guide to how I use Tailscale to reach my homelab from my o
 
 This README combines that story with the setup I actually run, explanations of the networking concepts I learned, and clearly marked examples for readers whose environments differ. It is not a claim that every feature below is enabled in my tailnet.
 
+In my setup, Tailscale gives my own devices private connectivity to CT 101, Funnel makes the configured LinkStack service available to public visitors, and CT 101 can route a client's general internet traffic when that client selects it as an exit node. These are three separate jobs: installing Tailscale does not publish every service or route every device's traffic.
+
 ## Table of contents
 
 - [Why I chose Tailscale](#why-i-chose-tailscale)
